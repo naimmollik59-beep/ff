@@ -1,0 +1,92 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "clash-squad-lan.zip"
+      - ".github/workflows/build-apk.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Unzip the game
+        run: unzip -q clash-squad-lan.zip -d game
+
+      - name: Create Android wrapper project
+        run: |
+          mkdir app && cd app
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          mkdir www
+
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.clashsquad.lan",
+            "appName": "Clash Squad LAN",
+            "webDir": "www",
+            "server": { "cleartext": true, "allowNavigation": ["*"] }
+          }
+          EOF
+
+          cat > www/index.html <<'EOF'
+          <!doctype html>
+          <html><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>Clash Squad LAN</title>
+          <style>
+            body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0e1116;color:#e8ecf1;font-family:system-ui,sans-serif}
+            input,button{font:inherit;padding:12px 16px;border-radius:6px;border:1px solid #2a313c;background:#171c24;color:#e8ecf1}
+            button{background:#fb923c;border-color:#fb923c;color:#1a0f05;font-weight:700}
+            p{margin:0;color:#8793a3;text-align:center;max-width:320px}
+          </style></head><body>
+          <h2>Clash Squad LAN</h2>
+          <p>Enter the address printed by the host's console, for example 192.168.1.5:3000</p>
+          <input id="ip" placeholder="192.168.1.5:3000" inputmode="url" autocapitalize="off">
+          <button id="go">Connect</button>
+          <script>
+            var ip = document.getElementById('ip');
+            ip.value = localStorage.getItem('cs_server') || '';
+            document.getElementById('go').onclick = function () {
+              var v = ip.value.trim();
+              if (!v) return;
+              localStorage.setItem('cs_server', v);
+              v = v.replace(/^https?:\/\//, '');
+              if (!/:\d+$/.test(v)) v += ':3000';
+              location.href = 'http://' + v;
+            };
+          </script></body></html>
+          EOF
+
+          npx cap add android
+
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          sed -i 's/<application/<application android:usesCleartextTraffic="true"/' $MANIFEST
+          sed -i 's/android:configChanges=/android:screenOrientation="landscape" android:configChanges=/' $MANIFEST
+
+      - name: Build debug APK
+        working-directory: app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClashSquadLAN-APK
+          path: app/android/app/build/outputs/apk/debug/app-debug.apk
